@@ -806,7 +806,7 @@ const sendPPFMenu = (to) =>
 const PIANO_BLACK = {
   "mazda cx-30": {
     nombre: "Mazda CX-30",
-    precio: "$900.000 COP",
+    precio: "$950.000 COP",
     piezas: 17,
     detallePiezas: `
 1. Triángulos puertas delanteras — 2
@@ -837,7 +837,7 @@ const PIANO_BLACK = {
 
   "mazda 3": {
     nombre: "Mazda 3",
-    precio: "$400.000 COP",
+    precio: "$450.000 COP",
     piezas: 10,
     detallePiezas: `
 1. Triángulos puertas delanteras — 2
@@ -881,7 +881,7 @@ const PIANO_BLACK = {
 
   "ford territory": {
     nombre: "Ford Territory",
-    precio: "$1.100.000 COP",
+    precio: "$1.300.000 COP",
     piezas: 16,
     detallePiezas: `
 1. Piano black inferior farolas — 2

@@ -98,7 +98,8 @@ function crearPostgres(url) {
         ALTER TABLE wa_contactos ADD COLUMN IF NOT EXISTS etiquetas TEXT[] NOT NULL DEFAULT '{}';
         CREATE INDEX IF NOT EXISTS wa_contactos_etiquetas ON wa_contactos USING GIN (etiquetas);
         ALTER TABLE wa_contactos ADD COLUMN IF NOT EXISTS bot_pausado BOOLEAN NOT NULL DEFAULT FALSE;
-        ALTER TABLE wa_mensajes ADD COLUMN IF NOT EXISTS asesor TEXT;`);
+        ALTER TABLE wa_mensajes ADD COLUMN IF NOT EXISTS asesor TEXT;
+        ALTER TABLE wa_contactos ADD COLUMN IF NOT EXISTS seguimiento_ts BIGINT NOT NULL DEFAULT 0;`);
     },
     async guardarMensaje(m) {
       const rows = await q(
@@ -151,6 +152,15 @@ function crearPostgres(url) {
       );
       return rows[0];
     },
+    // Clientes con el bot activo cuyo último mensaje fue entre "desde" y "hasta" y sin seguimiento reciente
+    candidatosSeguimiento: ({ desde, hasta, noAntesDe }) =>
+      q(`SELECT * FROM wa_contactos
+         WHERE NOT bot_pausado AND ultimo_entrante_ts BETWEEN $1 AND $2 AND seguimiento_ts < $3
+         ORDER BY ultimo_entrante_ts LIMIT 50`, [desde, hasta, noAntesDe]),
+    // Marca el seguimiento solo si nadie lo marcó antes (evita enviarlo dos veces)
+    marcarSeguimiento: (wa_id, ts, noAntesDe) =>
+      q(`UPDATE wa_contactos SET seguimiento_ts = $2 WHERE wa_id = $1 AND seguimiento_ts < $3 RETURNING *`,
+        [wa_id, ts, noAntesDe]).then((r) => r[0] || null),
     listarEtiquetas: () =>
       q(`SELECT e AS nombre, COUNT(*)::int AS clientes FROM wa_contactos, unnest(etiquetas) AS e
          GROUP BY e ORDER BY clientes DESC, e`),
@@ -197,6 +207,7 @@ function crearMemoria() {
   const base = (wa_id) => contactos.get(wa_id) || {
     wa_id, nombre: null, phone_id: null, ultimo_ts: 0, ultimo_texto: null,
     ultimo_entrante_ts: 0, pendiente_asesor: false, motivo_asesor: null, etiquetas: [], bot_pausado: false,
+    seguimiento_ts: 0,
   };
 
   return {
@@ -240,6 +251,16 @@ function crearMemoria() {
       const x = base(wa_id);
       x.bot_pausado = pausado;
       contactos.set(wa_id, x);
+      return x;
+    },
+    async candidatosSeguimiento({ desde, hasta, noAntesDe }) {
+      return [...contactos.values()].filter((c) => !c.bot_pausado && c.ultimo_entrante_ts >= desde &&
+        c.ultimo_entrante_ts <= hasta && (c.seguimiento_ts || 0) < noAntesDe);
+    },
+    async marcarSeguimiento(wa_id, ts, noAntesDe) {
+      const x = contactos.get(wa_id);
+      if (!x || (x.seguimiento_ts || 0) >= noAntesDe) return null;
+      x.seguimiento_ts = ts;
       return x;
     },
     async listarEtiquetas() {
@@ -370,5 +391,7 @@ module.exports = {
   contacto: seguro((wa_id) => db.contacto(wa_id)),
   listarContactos: seguro((opts) => db.listarContactos(opts)),
   mensajes: seguro((wa_id, opts) => db.mensajes(wa_id, opts)),
+  candidatosSeguimiento: seguro((opts) => db.candidatosSeguimiento(opts)),
+  marcarSeguimiento: seguro((wa_id, ts, noAntesDe) => db.marcarSeguimiento(wa_id, ts, noAntesDe)),
   buscar: seguro((texto, limite) => db.buscar(texto, limite)),
 };

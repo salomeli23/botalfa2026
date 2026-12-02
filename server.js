@@ -1119,6 +1119,10 @@ async function handleInteractive(from, id) {
   }
   if (id?.startsWith("ppf_")) return responderPPF(from, id);
   if (id === "asesor") return pasarAAsesor(from, "Tocó Hablar con asesor", { pidioAsesor: true });
+  if (id === ID_SEGUIMIENTO_NO) {
+    setSession(from, { estado: "listo" });
+    return sendText(from, "¡Gracias por tu tiempo! 🙌 Si más adelante necesitas algo, escríbenos por aquí y con gusto te ayudamos. 😊");
+  }
 
   // Eligio una marca
   if (id === ID_OTRA_MARCA) {
@@ -1714,6 +1718,65 @@ async function enviarManual(to, texto, origen, asesor) {
   );
 }
 
+/* ------------------------------------------------------------------ */
+/*  Seguimiento: el cliente no respondio al bot                        */
+/* ------------------------------------------------------------------ */
+
+// Si el cliente deja de responderle al bot, a las SEGUIMIENTO_HORAS (23 h por defecto) le preguntamos
+// como le parecio la informacion. Se envia antes de las 24 h porque despues Meta cierra la ventana y
+// solo permitiria plantillas pagas. SEGUIMIENTO_HORAS=0 lo desactiva.
+const SEGUIMIENTO_HORAS = Number(process.env.SEGUIMIENTO_HORAS ?? 23);
+const ID_SEGUIMIENTO_NO = "seguimiento_no";
+const SEGUIMIENTO_CADA_MS = 5 * 60 * 1000;
+
+const primerNombre = (n) => {
+  const t = String(n || "").trim();
+  return t && !t.startsWith("@") ? " " + t.split(/\s+/)[0] : "";
+};
+
+const sendSeguimiento = (to, nombre) =>
+  sendMessage({
+    to,
+    type: "interactive",
+    interactive: {
+      type: "button",
+      body: {
+        text: `¡Hola${primerNombre(nombre)}! 👋 ¿Cómo te pareció la información que te enviamos?\n\n¿Necesitas asistencia adicional con tu requerimiento? Estamos para ayudarte. 😊`,
+      },
+      action: {
+        buttons: [
+          { type: "reply", reply: { id: "asesor", title: "Hablar con asesor" } },
+          { type: "reply", reply: { id: "volver", title: "Ver servicios" } },
+          { type: "reply", reply: { id: ID_SEGUIMIENTO_NO, title: "No, gracias" } },
+        ],
+      },
+    },
+  });
+
+async function revisarSeguimientos() {
+  if (!(SEGUIMIENTO_HORAS > 0 && SEGUIMIENTO_HORAS < 24)) return;
+  const ahora = Math.floor(Date.now() / 1000);
+  const desde = ahora - 24 * 3600 + 15 * 60; // con 15 min de margen antes de que cierre la ventana
+  const hasta = ahora - SEGUIMIENTO_HORAS * 3600;
+  const noAntesDe = ahora - 7 * 24 * 3600; // maximo un seguimiento por semana por cliente
+  const candidatos = (await historial.candidatosSeguimiento({ desde, hasta, noAntesDe })) || [];
+  for (const c of candidatos) {
+    // Solo si lo ultimo de la conversacion lo envio el bot (el cliente no le respondio).
+    // Si respondio un asesor o el cliente escribio de ultimo, lo atiende una persona.
+    const [ultimo] = (await historial.mensajes(c.wa_id, { limite: 1 })) || [];
+    if (ultimo?.origen !== "bot") continue;
+    if (!(await historial.marcarSeguimiento(c.wa_id, ahora, noAntesDe))) continue;
+    console.log(`SEGUIMIENTO: ${c.wa_id} no respondió al bot en ${SEGUIMIENTO_HORAS} h, se le pregunta cómo le pareció la información`);
+    await contexto
+      .run({ phoneId: c.phone_id || PHONE_NUMBER_ID }, () => sendSeguimiento(c.wa_id, c.nombre))
+      .catch((e) => console.error("Error enviando seguimiento:", e));
+  }
+}
+if (require.main === module) {
+  setInterval(() => revisarSeguimientos().catch((e) => console.error("Seguimiento:", e)), SEGUIMIENTO_CADA_MS).unref();
+  setTimeout(() => revisarSeguimientos().catch((e) => console.error("Seguimiento:", e)), 60 * 1000).unref();
+}
+
 // Imagen enviada desde el panel: se sube a Meta y se envía con su id (misma regla de 24 h)
 async function enviarImagen(to, buffer, mime, caption, asesor) {
   const c = await historial.contacto(to);
@@ -1772,4 +1835,4 @@ if (require.main === module) {
   app.listen(PORT, () => console.log(`Servidor escuchando en el puerto ${PORT}`));
 }
 
-module.exports = { app, handleIncoming, sessions };
+module.exports = { app, handleIncoming, sessions, revisarSeguimientos };

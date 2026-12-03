@@ -988,11 +988,7 @@ async function pasarAAsesor(from, motivo, { pidioAsesor = false } = {}) {
   setSession(from, { estado: "listo" });
   if (pidioAsesor) {
     await historial.pausarBot(from, true);
-    const c = await historial.contacto(from);
-    const etiquetas = c?.etiquetas || [];
-    if (!etiquetas.some((e) => e.toLowerCase() === ETIQUETA_PIDE_ASESOR.toLowerCase())) {
-      await historial.ponerEtiquetas(from, [...etiquetas, ETIQUETA_PIDE_ASESOR]);
-    }
+    await agregarEtiqueta(from, ETIQUETA_PIDE_ASESOR);
     // Sin boton de "volver al menu": el bot ya no responde hasta que un asesor lo reactive
     return sendText(from, MSG_ASESOR);
   }
@@ -1734,24 +1730,23 @@ const primerNombre = (n) => {
   return t && !t.startsWith("@") ? " " + t.split(/\s+/)[0] : "";
 };
 
+// Etiqueta de los clientes a los que se les envio el seguimiento
+const ETIQUETA_SEGUIMIENTO = "Cliente en seguimiento";
+
+// Texto sin botones: despues del seguimiento el bot queda detenido y le responde un asesor
 const sendSeguimiento = (to, nombre) =>
-  sendMessage({
+  sendText(
     to,
-    type: "interactive",
-    interactive: {
-      type: "button",
-      body: {
-        text: `¡Hola${primerNombre(nombre)}! 👋 ¿Cómo te pareció la información que te enviamos?\n\n¿Necesitas asistencia adicional con tu requerimiento? Estamos para ayudarte. 😊`,
-      },
-      action: {
-        buttons: [
-          { type: "reply", reply: { id: "asesor", title: "Hablar con asesor" } },
-          { type: "reply", reply: { id: "volver", title: "Ver servicios" } },
-          { type: "reply", reply: { id: ID_SEGUIMIENTO_NO, title: "No, gracias" } },
-        ],
-      },
-    },
-  });
+    `¡Hola${primerNombre(nombre)}! 👋 ¿Cómo te pareció la información que te enviamos?\n\n¿Necesitas asistencia adicional con tu requerimiento? Cuéntanos y un asesor te ayudará. 😊`
+  );
+
+// Agrega una etiqueta al contacto si aun no la tiene
+async function agregarEtiqueta(wa_id, etiqueta) {
+  const c = await historial.contacto(wa_id);
+  const etiquetas = c?.etiquetas || [];
+  if (etiquetas.some((e) => e.toLowerCase() === etiqueta.toLowerCase())) return;
+  await historial.ponerEtiquetas(wa_id, [...etiquetas, etiqueta]);
+}
 
 async function revisarSeguimientos() {
   if (!(SEGUIMIENTO_HORAS > 0 && SEGUIMIENTO_HORAS < 24)) return;
@@ -1766,10 +1761,15 @@ async function revisarSeguimientos() {
     const [ultimo] = (await historial.mensajes(c.wa_id, { limite: 1 })) || [];
     if (ultimo?.origen !== "bot") continue;
     if (!(await historial.marcarSeguimiento(c.wa_id, ahora, noAntesDe))) continue;
-    console.log(`SEGUIMIENTO: ${c.wa_id} no respondió al bot en ${SEGUIMIENTO_HORAS} h, se le pregunta cómo le pareció la información`);
-    await contexto
+    console.log(`SEGUIMIENTO: ${c.wa_id} no respondió al bot en ${SEGUIMIENTO_HORAS} h, se le pregunta cómo le pareció la información y pasa a un asesor`);
+    const enviado = await contexto
       .run({ phoneId: c.phone_id || PHONE_NUMBER_ID }, () => sendSeguimiento(c.wa_id, c.nombre))
-      .catch((e) => console.error("Error enviando seguimiento:", e));
+      .catch((e) => (console.error("Error enviando seguimiento:", e), false));
+    if (!enviado) continue;
+    // Despues del seguimiento lo atiende una persona: modo humano, pendiente de asesor y etiqueta
+    await historial.pausarBot(c.wa_id, true);
+    await historial.marcarAsesor(c.wa_id, true, `Seguimiento: no respondió al bot en ${SEGUIMIENTO_HORAS} h`);
+    await agregarEtiqueta(c.wa_id, ETIQUETA_SEGUIMIENTO);
   }
 }
 if (require.main === module) {

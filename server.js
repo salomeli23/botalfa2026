@@ -1826,7 +1826,44 @@ async function lanzarBot(wa_id, quien) {
   return enviado ? { ok: true, reactivado } : { ok: false, error: "Meta no aceptó el menú. Revisa los registros e intenta de nuevo." };
 }
 
-require("./panel")(app, { historial, enviarManual, enviarImagen, lanzarBot, adminOk, negocio: NEGOCIO });
+/* ------------------------------------------------------------------ */
+/*  Leads de anuncios: campaña y conjunto desde la API de Marketing     */
+/* ------------------------------------------------------------------ */
+
+// El mensaje del anuncio solo trae el ID del anuncio. La campaña y el conjunto (adset) se consultan a Meta.
+// Requiere un token con permiso ads_read: META_ADS_TOKEN (si no existe, se intenta con WHATSAPP_TOKEN).
+const ADS_TOKEN = process.env.META_ADS_TOKEN || WHATSAPP_TOKEN;
+const anuncioFallido = new Map(); // id del anuncio -> cuándo falló (se reintenta cada hora)
+let avisoAdsRead = false;
+async function resolverAnuncio(id) {
+  if (!id || !ADS_TOKEN || Date.now() - (anuncioFallido.get(id) || 0) < 60 * 60 * 1000) return;
+  try {
+    const r = await fetch(
+      `https://graph.facebook.com/${GRAPH_VERSION}/${encodeURIComponent(id)}?fields=name,adset{id,name},campaign{id,name}`,
+      { headers: { Authorization: `Bearer ${ADS_TOKEN}` }, signal: AbortSignal.timeout(10000) }
+    );
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok || j.error) throw new Error(j.error?.message || `HTTP ${r.status}`);
+    anuncioFallido.delete(id);
+    await historial.completarAnuncio(id, {
+      ad_name: j.name, adset_id: j.adset?.id, adset_name: j.adset?.name, campaign_id: j.campaign?.id, campaign_name: j.campaign?.name,
+    });
+  } catch (e) {
+    anuncioFallido.set(id, Date.now());
+    if (!avisoAdsRead) console.warn(`Leads: no se pudo consultar el anuncio ${id} en Meta (¿falta META_ADS_TOKEN con ads_read?):`, e.message);
+    avisoAdsRead = true;
+  }
+}
+const resolverAnuncios = async () => {
+  const ids = (await historial.anunciosSinCampana()) || [];
+  await Promise.all(ids.map(resolverAnuncio));
+};
+historial.eventos.on("lead", (l) => {
+  console.log(`LEAD ${l.tipo}: ${l.wa_id}${l.source_id ? ` | anuncio ${l.source_id} (${l.site_source})` : ""}`);
+  if (l.tipo === "anuncio" && l.source_type === "ad") resolverAnuncio(l.source_id);
+});
+
+require("./panel")(app, { historial, enviarManual, enviarImagen, lanzarBot, adminOk, negocio: NEGOCIO, resolverAnuncios });
 require("./mcp")(app, { historial, enviarManual, lanzarBot, negocio: NEGOCIO });
 
 app.get("/", (_req, res) => res.send("Bot de WhatsApp funcionando ✅"));

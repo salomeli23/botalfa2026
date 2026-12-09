@@ -1,0 +1,260 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="robots" content="noindex" />
+<title>Estadísticas · Bot WhatsApp</title>
+<style>
+  :root { --bg:#f2f4f6; --panel:#fff; --line:#e2e5e9; --text:#1c2126; --muted:#6b7480; --accent:#25d366; --alert:#d9480f;
+    --anuncio:#3b5bdb; --organico:#14804a; --interno:#a86a00; --sin_datos:#868e96; --soft:#f7f8fa; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#101317; --panel:#191d22; --line:#2a3038; --text:#e6e8eb; --muted:#9aa3ad;
+    --alert:#ff8a50; --anuncio:#91a7ff; --organico:#5fd497; --interno:#f0b44c; --sin_datos:#adb5bd; --soft:#1e2329; } }
+  * { box-sizing:border-box }
+  body { margin:0; font:14px/1.45 -apple-system,system-ui,sans-serif; background:var(--bg); color:var(--text) }
+  header { display:flex; gap:12px; align-items:center; padding:10px 16px; background:var(--panel); border-bottom:1px solid var(--line); flex-wrap:wrap }
+  header h1 { font-size:16px; margin:0 } header .sp { flex:1 }
+  a { color:inherit }
+  .btn, button { font:inherit; border:1px solid var(--line); background:var(--panel); color:var(--text); padding:6px 12px; border-radius:8px; cursor:pointer; text-decoration:none; display:inline-block }
+  button.on { background:var(--accent); border-color:var(--accent); color:#fff; font-weight:600 }
+  input[type=date] { font:inherit; padding:5px 8px; border:1px solid var(--line); border-radius:8px; background:var(--panel); color:var(--text) }
+  .wrap { max-width:1280px; margin:0 auto; padding:16px; display:flex; flex-direction:column; gap:16px }
+  .filtros { display:flex; gap:8px; align-items:center; flex-wrap:wrap }
+  .filtros .rango { display:flex; gap:6px; align-items:center; color:var(--muted); font-size:13px }
+  .nota { font-size:13px; color:var(--muted) }
+  .aviso { font-size:13px; padding:10px 14px; border-radius:10px; background:var(--panel); border:1px solid var(--line); border-left:4px solid var(--interno) }
+  .kpis { display:grid; grid-template-columns:repeat(auto-fit, minmax(160px, 1fr)); gap:12px }
+  .kpi { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:14px 16px }
+  .kpi .l { font-size:12px; color:var(--muted); font-weight:600; text-transform:uppercase; letter-spacing:.03em; display:flex; gap:6px; align-items:center }
+  .kpi .v { font-size:28px; font-weight:700; font-variant-numeric:tabular-nums; margin-top:2px }
+  .kpi .s { font-size:12px; color:var(--muted) }
+  .dot { width:9px; height:9px; border-radius:50%; display:inline-block; flex:none }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(380px, 1fr)); gap:16px }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:12px; overflow:hidden; min-width:0 }
+  .card h2 { font-size:14px; margin:0; padding:12px 16px; border-bottom:1px solid var(--line); display:flex; gap:8px; align-items:center }
+  .card h2 small { font-weight:400; color:var(--muted) }
+  .tabla { overflow-x:auto }
+  table { width:100%; border-collapse:collapse; font-size:13px }
+  th, td { text-align:left; padding:7px 12px; border-bottom:1px solid var(--line); white-space:nowrap; vertical-align:top }
+  th { font-size:12px; color:var(--muted); font-weight:600; background:var(--soft); position:sticky; top:0 }
+  td.n, th.n { text-align:right; font-variant-numeric:tabular-nums }
+  tr:last-child td { border-bottom:none }
+  .id { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:12px }
+  .sub { color:var(--muted); font-size:12px; white-space:normal; max-width:260px }
+  .bar { height:6px; border-radius:3px; background:var(--accent); min-width:2px }
+  .barcell { width:120px }
+  .tipo { font-size:11px; font-weight:700; padding:1px 8px; border-radius:999px; color:#fff; white-space:nowrap }
+  .tag { display:inline-block; font-size:11px; font-weight:600; padding:1px 8px; border-radius:999px; margin:1px 2px 1px 0;
+    background:hsl(var(--h) 70% 90%); color:hsl(var(--h) 55% 28%); white-space:nowrap }
+  @media (prefers-color-scheme: dark) { .tag { background:hsl(var(--h) 35% 24%); color:hsl(var(--h) 70% 82%) } .tipo { color:#101317 } }
+  .vacio { padding:24px 16px; color:var(--muted); text-align:center }
+  .lista { max-height:560px; overflow:auto }
+  [hidden] { display:none !important }
+  @media (max-width: 600px) { .wrap { padding:12px } .grid { grid-template-columns:1fr } .kpi .v { font-size:24px } }
+</style>
+</head>
+<body>
+<header>
+  <a class="btn" href="/panel">← Conversaciones</a>
+  <h1>📊 Estadísticas de leads</h1>
+  <span class="sp"></span>
+  <span class="nota" id="actualizado"></span>
+</header>
+
+<div class="wrap">
+  <div class="filtros">
+    <button data-rango="hoy">Hoy</button>
+    <button data-rango="ayer">Ayer</button>
+    <button data-rango="7">Últimos 7 días</button>
+    <button data-rango="30">Últimos 30 días</button>
+    <span class="rango">📅 <input type="date" id="desde" aria-label="Desde"> a <input type="date" id="hasta" aria-label="Hasta"></span>
+    <span class="sp" style="flex:1"></span>
+    <button id="csv">⬇ Descargar CSV</button>
+  </div>
+  <div class="nota" id="rastreo"></div>
+  <div class="aviso" id="avisoAds" hidden></div>
+
+  <div class="kpis" id="kpis"></div>
+
+  <div class="card">
+    <h2>Leads por tipo (KPI) <small>qué pasó con los leads de cada tipo, según sus etiquetas</small></h2>
+    <div class="tabla" id="porTipo"></div>
+  </div>
+
+  <div class="grid">
+    <div class="card"><h2>Site source <small>red donde vio el anuncio</small></h2><div class="tabla" id="porSite"></div></div>
+    <div class="card"><h2>Campañas <small>Campaign ID</small></h2><div class="tabla" id="porCampana"></div></div>
+    <div class="card"><h2>Conjuntos de anuncios <small>Adset ID</small></h2><div class="tabla" id="porAdset"></div></div>
+    <div class="card"><h2>Anuncios <small>Ad ID</small></h2><div class="tabla" id="porAd"></div></div>
+  </div>
+
+  <div class="card">
+    <h2>Leads <small id="cuantos"></small></h2>
+    <div class="tabla lista" id="leads"></div>
+  </div>
+</div>
+
+<script>
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;" }[c]));
+const leer = (k) => { try { return localStorage.getItem(k) || ""; } catch { return ""; } };
+const KEY = leer("panelKey");
+if (!KEY) location.href = "/panel";
+
+// Fechas en hora de Colombia (UTC-5, sin horario de verano)
+const TZ = "-05:00";
+const hoyStr = () => new Date(Date.now() - 5 * 3600e3).toISOString().slice(0, 10);
+const sumarDias = (d, n) => new Date(Date.parse(d + "T12:00:00Z") + n * 864e5).toISOString().slice(0, 10);
+const inicioDia = (d) => Date.parse(`${d}T00:00:00${TZ}`) / 1000;
+const fmtFecha = (ts) => new Date(ts * 1000).toLocaleString("es-CO", { timeZone: "America/Bogota", day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" });
+const fmtDia = (ts) => new Date(ts * 1000).toLocaleDateString("es-CO", { timeZone: "America/Bogota", day: "numeric", month: "long", year: "numeric" });
+const pct = (a, b) => (b ? Math.round((a / b) * 100) : 0) + "%";
+
+const TIPOS = {
+  anuncio: { n: "Anuncio (pago)", c: "var(--anuncio)" },
+  organico: { n: "Orgánico", c: "var(--organico)" },
+  interno: { n: "Interno", c: "var(--interno)" },
+  sin_datos: { n: "Sin datos de origen", c: "var(--sin_datos)" },
+};
+const tipoChip = (t) => `<span class="tipo" style="background:${TIPOS[t]?.c || "var(--muted)"}">${esc(TIPOS[t]?.n || t)}</span>`;
+const tono = (s) => { let h = 0; for (const ch of String(s).toLowerCase()) h = (h * 31 + ch.codePointAt(0)) % 360; return h; };
+const chip = (e) => `<span class="tag" style="--h:${tono(e)}">${esc(e)}</span>`;
+const esId = (w) => /^[A-Z]{2}\./.test(w || "");
+const cliente = (l) => l.nombre || (esId(l.wa_id) ? "Usuario de WhatsApp" : "+" + l.wa_id);
+const pidioAsesor = (l) => (l.etiquetas || []).some((e) => e.toLowerCase() === "cliente pide asesoría");
+
+let datos = { leads: [] }, desde = "", hasta = "";
+
+async function cargar() {
+  $("#desde").value = desde; $("#hasta").value = hasta;
+  document.querySelectorAll("[data-rango]").forEach((b) => b.classList.toggle("on", b.dataset.rango === rangoActivo()));
+  $("#leads").innerHTML = `<div class="vacio">Cargando…</div>`;
+  const r = await fetch(`/panel/api/estadisticas?desde=${inicioDia(desde)}&hasta=${inicioDia(sumarDias(hasta, 1)) - 1}`, { headers: { "x-admin-key": KEY } });
+  if (r.status === 401) { location.href = "/panel"; return; }
+  datos = await r.json();
+  pintar();
+  $("#actualizado").textContent = "Actualizado " + new Date().toLocaleTimeString("es-CO", { hour: "2-digit", minute: "2-digit" });
+}
+
+function rangoActivo() {
+  const h = hoyStr();
+  if (desde === h && hasta === h) return "hoy";
+  if (desde === sumarDias(h, -1) && hasta === sumarDias(h, -1)) return "ayer";
+  if (hasta === h && desde === sumarDias(h, -6)) return "7";
+  if (hasta === h && desde === sumarDias(h, -29)) return "30";
+  return "";
+}
+
+// Agrupa leads por una llave y devuelve filas ordenadas por cantidad
+function agrupar(leads, llave, nombre) {
+  const m = new Map();
+  for (const l of leads) {
+    const k = llave(l); if (k == null) continue;
+    const x = m.get(k) || { k, nombre: null, n: 0, asesor: 0 };
+    x.n++; if (pidioAsesor(l)) x.asesor++;
+    x.nombre = x.nombre || (nombre && nombre(l));
+    m.set(k, x);
+  }
+  return [...m.values()].sort((a, z) => z.n - a.n);
+}
+
+function tablaGrupo(filas, total, { id = false, vacio = "Sin datos en este rango." } = {}) {
+  if (!filas.length) return `<div class="vacio">${vacio}</div>`;
+  const max = Math.max(...filas.map((f) => f.n));
+  return `<table><thead><tr><th>${id ? "ID" : "Origen"}</th><th class="n">Leads</th><th class="n">%</th><th class="barcell"></th><th class="n">Pidieron asesor</th></tr></thead><tbody>` +
+    filas.map((f) => `<tr><td>${id ? `<span class="id">${esc(f.k)}</span>${f.nombre ? `<div class="sub">${esc(f.nombre)}</div>` : ""}` : esc(f.k)}</td>
+      <td class="n">${f.n}</td><td class="n">${pct(f.n, total)}</td>
+      <td class="barcell"><div class="bar" style="width:${(f.n / max) * 100}%"></div></td><td class="n">${f.asesor}</td></tr>`).join("") +
+    `</tbody></table>`;
+}
+
+function pintar() {
+  const L = datos.leads || [];
+  const ads = L.filter((l) => l.tipo === "anuncio");
+  const cuenta = (t) => L.filter((l) => l.tipo === t).length;
+  const fb = ads.filter((l) => l.site_source === "Facebook").length, ig = ads.filter((l) => l.site_source === "Instagram").length;
+  const asesor = L.filter(pidioAsesor).length;
+
+  // Nota sobre desde cuándo se registra el origen
+  const rd = datos.rastreo_desde;
+  $("#rastreo").textContent = rd
+    ? `El origen de los leads (anuncio, orgánico, interno) se registra desde el ${fmtDia(rd)}. Los anteriores aparecen como "Sin datos de origen".`
+    : "";
+  const sinCampana = ads.filter((l) => l.source_type === "ad" && !l.campaign_id).length;
+  $("#avisoAds").hidden = !sinCampana;
+  $("#avisoAds").innerHTML = `⚠️ ${sinCampana} lead(s) de anuncios aún no tienen <b>Campaign ID</b> ni <b>Adset ID</b>. El mensaje de WhatsApp solo trae el Ad ID; la campaña y el conjunto se consultan a Meta y para eso el bot necesita un token con permiso <b>ads_read</b> (variable <code>META_ADS_TOKEN</code> en Railway).`;
+
+  const kpi = (l, v, s, color) => `<div class="kpi"><div class="l">${color ? `<span class="dot" style="background:${color}"></span>` : ""}${l}</div><div class="v">${v}</div><div class="s">${s || "&nbsp;"}</div></div>`;
+  $("#kpis").innerHTML =
+    kpi("Leads totales", L.length, `${new Set(L.map((l) => l.wa_id)).size} clientes distintos`) +
+    kpi("Anuncios (pago)", ads.length, `${pct(ads.length, L.length)} · Facebook ${fb} · Instagram ${ig}`, TIPOS.anuncio.c) +
+    kpi("Orgánicos", cuenta("organico"), pct(cuenta("organico"), L.length) + " del total", TIPOS.organico.c) +
+    kpi("Internos", cuenta("interno"), pct(cuenta("interno"), L.length) + " · los inició el negocio", TIPOS.interno.c) +
+    (cuenta("sin_datos") ? kpi("Sin datos de origen", cuenta("sin_datos"), "antes del registro de origen", TIPOS.sin_datos.c) : "") +
+    kpi("Pidieron asesor", asesor, pct(asesor, L.length) + " de los leads");
+
+  // KPI por tipo: cuántos de cada tipo llegaron a cada etiqueta (las más usadas en el rango)
+  const freq = new Map();
+  for (const l of L) for (const e of l.etiquetas || []) freq.set(e, (freq.get(e) || 0) + 1);
+  const etqs = [...freq.entries()].sort((a, z) => z[1] - a[1]).slice(0, 7).map(([e]) => e);
+  const tiposPresentes = Object.keys(TIPOS).filter((t) => cuenta(t));
+  $("#porTipo").innerHTML = !L.length ? `<div class="vacio">No hay leads en este rango.</div>` :
+    `<table><thead><tr><th>Tipo</th><th class="n">Leads</th><th class="n">%</th>${etqs.map((e) => `<th class="n">${chip(e)}</th>`).join("")}</tr></thead><tbody>` +
+    tiposPresentes.map((t) => {
+      const lt = L.filter((l) => l.tipo === t);
+      return `<tr><td>${tipoChip(t)}</td><td class="n">${lt.length}</td><td class="n">${pct(lt.length, L.length)}</td>` +
+        etqs.map((e) => { const n = lt.filter((l) => (l.etiquetas || []).includes(e)).length; return `<td class="n">${n ? `${n} <span class="nota">(${pct(n, lt.length)})</span>` : "–"}</td>`; }).join("") + `</tr>`;
+    }).join("") + `</tbody></table>`;
+
+  const sinAds = "No hay leads de anuncios en este rango.";
+  $("#porSite").innerHTML = tablaGrupo(agrupar(L, (l) => (l.tipo === "anuncio" ? l.site_source || "Meta" : TIPOS[l.tipo]?.n)), L.length);
+  $("#porCampana").innerHTML = tablaGrupo(agrupar(ads, (l) => l.campaign_id || "Sin Campaign ID", (l) => l.campaign_name), ads.length, { id: true, vacio: sinAds });
+  $("#porAdset").innerHTML = tablaGrupo(agrupar(ads, (l) => l.adset_id || "Sin Adset ID", (l) => l.adset_name), ads.length, { id: true, vacio: sinAds });
+  $("#porAd").innerHTML = tablaGrupo(agrupar(ads, (l) => l.source_id || "Sin Ad ID", (l) => l.ad_name || l.headline), ads.length, { id: true, vacio: sinAds });
+
+  $("#cuantos").textContent = `${L.length} en el rango`;
+  $("#leads").innerHTML = !L.length ? `<div class="vacio">No hay leads en este rango.</div>` :
+    `<table><thead><tr><th>Fecha</th><th>Cliente</th><th>Tipo</th><th>Site source</th><th>Campaign ID</th><th>Adset ID</th><th>Ad ID</th><th>Anuncio</th><th>Etiquetas</th></tr></thead><tbody>` +
+    L.map((l) => `<tr><td>${fmtFecha(l.ts)}</td>
+      <td><a href="/panel#chat=${encodeURIComponent(l.wa_id)}" title="Abrir conversación">${esc(cliente(l))}</a></td>
+      <td>${tipoChip(l.tipo)}</td><td>${esc(l.site_source || "–")}</td>
+      <td class="id">${esc(l.campaign_id || "–")}${l.campaign_name ? `<div class="sub">${esc(l.campaign_name)}</div>` : ""}</td>
+      <td class="id">${esc(l.adset_id || "–")}${l.adset_name ? `<div class="sub">${esc(l.adset_name)}</div>` : ""}</td>
+      <td class="id">${l.source_url ? `<a href="${esc(l.source_url)}" target="_blank" rel="noopener">${esc(l.source_id || "ver")}</a>` : esc(l.source_id || "–")}</td>
+      <td class="sub">${esc(l.ad_name || l.headline || "")}</td>
+      <td>${(l.etiquetas || []).map(chip).join("")}</td></tr>`).join("") + `</tbody></table>`;
+}
+
+function csv() {
+  const cols = [["fecha", (l) => new Date(l.ts * 1000).toLocaleString("sv-SE", { timeZone: "America/Bogota" })], ["cliente", cliente], ["wa_id", (l) => l.wa_id],
+    ["tipo", (l) => l.tipo], ["site_source", (l) => l.site_source], ["campaign_id", (l) => l.campaign_id], ["campaign_name", (l) => l.campaign_name],
+    ["adset_id", (l) => l.adset_id], ["adset_name", (l) => l.adset_name], ["ad_id", (l) => l.source_id], ["ad_name", (l) => l.ad_name],
+    ["headline", (l) => l.headline], ["source_url", (l) => l.source_url], ["ctwa_clid", (l) => l.ctwa_clid], ["etiquetas", (l) => (l.etiquetas || []).join(" | ")]];
+  const celda = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+  const txt = [cols.map((c) => c[0]).join(","), ...(datos.leads || []).map((l) => cols.map(([, f]) => celda(f(l))).join(","))].join("\n");
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob(["﻿" + txt], { type: "text/csv;charset=utf-8" }));
+  a.download = `leads_${desde}_a_${hasta}.csv`; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
+document.querySelectorAll("[data-rango]").forEach((b) => b.addEventListener("click", () => {
+  const h = hoyStr(), r = b.dataset.rango;
+  if (r === "hoy") desde = hasta = h;
+  else if (r === "ayer") desde = hasta = sumarDias(h, -1);
+  else { hasta = h; desde = sumarDias(h, -(Number(r) - 1)); }
+  cargar();
+}));
+for (const id of ["desde", "hasta"]) $("#" + id).addEventListener("change", () => {
+  desde = $("#desde").value || desde; hasta = $("#hasta").value || hasta;
+  if (desde > hasta) [desde, hasta] = id === "desde" ? [desde, desde] : [hasta, hasta];
+  cargar();
+});
+$("#csv").addEventListener("click", csv);
+
+desde = hasta = hoyStr();
+cargar();
+setInterval(() => { if (!document.hidden) cargar(); }, 60000);
+</script>
+</body>
+</html>

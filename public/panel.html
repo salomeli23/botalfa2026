@@ -19,6 +19,7 @@
   button { font:inherit; border:1px solid var(--line); background:var(--panel); color:var(--text); padding:6px 12px; border-radius:8px; cursor:pointer }
   button.primary { background:var(--accent); border-color:var(--accent); color:#fff; font-weight:600 }
   button:disabled { opacity:.5; cursor:default }
+  a.btn { font:inherit; border:1px solid var(--line); background:var(--panel); color:var(--text); padding:6px 12px; border-radius:8px; text-decoration:none; white-space:nowrap }
   main { flex:1; display:grid; grid-template-columns:330px 1fr; min-height:0 }
   aside { background:var(--panel); border-right:1px solid var(--line); display:flex; flex-direction:column; min-height:0 }
   .filtros { padding:10px; display:flex; flex-direction:column; gap:8px; border-bottom:1px solid var(--line) }
@@ -99,6 +100,7 @@
   <span class="sp"></span>
   <span id="yo"></span>
   <span class="leyenda"><span class="o">👤 cliente</span><span class="o bot">🤖 bot</span><span class="o telefono">📱 teléfono</span><span class="o panel">💻 panel</span></span>
+  <a class="btn" href="/panel/estadisticas">📊 Estadísticas</a>
   <button id="salir">Salir</button>
 </header>
 
@@ -214,6 +216,9 @@ async function iniciar() {
   $("#login").hidden = true; $("#top").hidden = $("#app").hidden = false;
   await Promise.all([cargarEtiquetas(), cargarLista()]);
   conectarEventos();
+  // Enlace directo a un chat (desde Estadísticas): /panel#chat=573...
+  const ir = location.hash.match(/^#chat=(.+)$/);
+  if (ir) { history.replaceState(null, "", location.pathname); abrir(decodeURIComponent(ir[1])); }
 }
 
 // Clientes con @usuario sin número llegan con un ID de Meta (ej. "CO.1349...") en vez del teléfono

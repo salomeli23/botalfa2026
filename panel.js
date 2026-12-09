@@ -2,7 +2,7 @@
 const path = require("path");
 const express = require("express");
 
-module.exports = function montarPanel(app, { historial, enviarManual, enviarImagen, lanzarBot, adminOk, negocio }) {
+module.exports = function montarPanel(app, { historial, enviarManual, enviarImagen, lanzarBot, adminOk, negocio, resolverAnuncios }) {
   const auth = (req, res, next) => (adminOk(req) ? next() : res.status(401).json({ error: "Clave incorrecta" }));
   const lim = (v, def, max = 300) => Math.min(Math.max(Number(v) || def, 1), max);
 
@@ -35,6 +35,17 @@ module.exports = function montarPanel(app, { historial, enviarManual, enviarImag
   app.get("/panel", (_req, res) => res.sendFile(path.join(__dirname, "public", "panel.html")));
 
   app.get("/panel/api/info", auth, (_req, res) => res.json({ negocio }));
+
+  // Estadísticas de leads (origen de cada cliente) entre dos fechas (segundos Unix)
+  app.get("/panel/estadisticas", (_req, res) => res.sendFile(path.join(__dirname, "public", "estadisticas.html")));
+  app.get("/panel/api/estadisticas", auth, async (req, res) => {
+    const desde = Number(req.query.desde), hasta = Number(req.query.hasta);
+    if (!(desde > 0 && hasta >= desde)) return res.status(400).json({ error: "Rango de fechas inválido" });
+    // Completa campaña y conjunto de los anuncios que aún no los tienen (como mucho unos segundos)
+    if (resolverAnuncios) await Promise.race([resolverAnuncios().catch(() => {}), new Promise((r) => setTimeout(r, 8000))]);
+    const [leads, rastreo_desde] = await Promise.all([historial.leads({ desde, hasta }), historial.rastreoDesde()]);
+    res.json({ rastreo_desde, leads: leads || [] });
+  });
 
   app.get("/panel/api/contactos", auth, async (req, res) => {
     const filas = await historial.listarContactos({

@@ -58,6 +58,46 @@ function textoSaliente(p) {
 }
 
 /* ------------------------------------------------------------------ */
+/*  Leads: de dónde llegó cada cliente                                 */
+/* ------------------------------------------------------------------ */
+
+// Un lead es el inicio de una conversación:
+// - anuncio: el mensaje trae "referral" (Click to WhatsApp). Se repite si vuelve por otro anuncio
+//   (o por el mismo después de 24 h).
+// - interno: el negocio le escribió primero (celular, panel o Claude) y el cliente respondió.
+// - organico: el cliente escribió por su cuenta, sin anuncio.
+// - sin_datos: conversaciones de antes de que el bot guardara el origen.
+// Una conversación nueva es la primera vez que escribe o cuando lleva 7 días sin escribir.
+const SEMANA = 7 * 24 * 3600;
+const DIA = 24 * 3600;
+// El saludo del anuncio llega unos segundos antes que el mensaje del cliente: no lo cuenta como interno
+const MARGEN_SALUDO = 5 * 60;
+
+// Red de origen (site source) según el enlace del anuncio
+function siteSource(url) {
+  const u = String(url || "").toLowerCase();
+  if (!u) return null;
+  if (u.includes("instagram")) return "Instagram";
+  if (/facebook|fb\.me|fb\.com|fb\.watch/.test(u)) return "Facebook";
+  if (u.includes("messenger")) return "Messenger";
+  try { return new URL(u).hostname.replace(/^www\./, ""); } catch { return null; }
+}
+
+function datosReferral(r) {
+  const corto = (v, n = 300) => (v == null || v === "" ? null : String(v).slice(0, n));
+  return {
+    site_source: siteSource(r.source_url) || "Meta",
+    source_type: corto(r.source_type, 20),
+    source_id: corto(r.source_id, 60),
+    source_url: corto(r.source_url, 500),
+    headline: corto(r.headline, 200),
+    ctwa_clid: corto(r.ctwa_clid, 300),
+  };
+}
+
+const CAMPOS_LEAD = ["wa_id", "ts", "tipo", "site_source", "source_type", "source_id", "source_url", "headline", "ctwa_clid"];
+
+/* ------------------------------------------------------------------ */
 /*  Backend: Postgres                                                  */
 /* ------------------------------------------------------------------ */
 
@@ -99,8 +139,73 @@ function crearPostgres(url) {
         CREATE INDEX IF NOT EXISTS wa_contactos_etiquetas ON wa_contactos USING GIN (etiquetas);
         ALTER TABLE wa_contactos ADD COLUMN IF NOT EXISTS bot_pausado BOOLEAN NOT NULL DEFAULT FALSE;
         ALTER TABLE wa_mensajes ADD COLUMN IF NOT EXISTS asesor TEXT;
-        ALTER TABLE wa_contactos ADD COLUMN IF NOT EXISTS seguimiento_ts BIGINT NOT NULL DEFAULT 0;`);
+        ALTER TABLE wa_contactos ADD COLUMN IF NOT EXISTS seguimiento_ts BIGINT NOT NULL DEFAULT 0;
+        CREATE TABLE IF NOT EXISTS wa_leads (
+          id BIGSERIAL PRIMARY KEY,
+          wa_id TEXT NOT NULL,
+          ts BIGINT NOT NULL,
+          tipo TEXT NOT NULL,
+          site_source TEXT, source_type TEXT, source_id TEXT, source_url TEXT, headline TEXT, ctwa_clid TEXT,
+          ad_name TEXT, adset_id TEXT, adset_name TEXT, campaign_id TEXT, campaign_name TEXT
+        );
+        CREATE INDEX IF NOT EXISTS wa_leads_ts ON wa_leads (ts);
+        CREATE INDEX IF NOT EXISTS wa_leads_contacto ON wa_leads (wa_id, ts);
+        CREATE TABLE IF NOT EXISTS wa_ajustes (clave TEXT PRIMARY KEY, valor TEXT);`);
+      // Una sola vez: reconstruye los leads anteriores desde el historial. De esos no se sabe
+      // si vinieron de un anuncio (quedan "sin_datos"), salvo los que inició el negocio ("interno").
+      const cli = await pool.connect();
+      try {
+        await cli.query("BEGIN");
+        const marca = await cli.query(
+          `INSERT INTO wa_ajustes (clave, valor) VALUES ('leads_desde', $1) ON CONFLICT DO NOTHING RETURNING valor`, [String(ahora())]);
+        if (marca.rows.length) {
+          const r = await cli.query(
+            `INSERT INTO wa_leads (wa_id, ts, tipo)
+             SELECT e.wa_id, e.ts,
+               CASE WHEN EXISTS (SELECT 1 FROM wa_mensajes s WHERE s.wa_id = e.wa_id AND s.direccion = 'saliente'
+                 AND s.origen IN ('telefono','panel','claude') AND s.ts BETWEEN e.ts - $1 AND e.ts - $2)
+               THEN 'interno' ELSE 'sin_datos' END
+             FROM (SELECT wa_id, ts, LAG(ts) OVER (PARTITION BY wa_id ORDER BY ts, orden) AS prev
+                   FROM wa_mensajes WHERE direccion = 'entrante') e
+             WHERE e.prev IS NULL OR e.ts - e.prev >= $1`, [SEMANA, MARGEN_SALUDO]);
+          console.log(`Leads: se reconstruyeron ${r.rowCount} desde el historial`);
+        }
+        await cli.query("COMMIT");
+      } catch (e) {
+        await cli.query("ROLLBACK").catch(() => {});
+        throw e;
+      } finally {
+        cli.release();
+      }
     },
+    // Inserta el lead salvo que ya exista uno equivalente (evita duplicados si llegan dos mensajes juntos)
+    async insertarLead(l) {
+      const vals = CAMPOS_LEAD.map((k) => l[k] ?? null);
+      const dup = l.tipo === "anuncio"
+        ? `wa_id = $1::text AND source_id IS NOT DISTINCT FROM $${CAMPOS_LEAD.indexOf("source_id") + 1}::text AND ts > $2::bigint - ${DIA}`
+        : `wa_id = $1::text AND ts > $2::bigint - ${SEMANA}`;
+      const rows = await q(
+        `INSERT INTO wa_leads (${CAMPOS_LEAD.join(", ")})
+         SELECT ${CAMPOS_LEAD.map((k, i) => `$${i + 1}::${k === "ts" ? "bigint" : "text"}`).join(", ")}
+         WHERE NOT EXISTS (SELECT 1 FROM wa_leads WHERE ${dup}) RETURNING *`, vals);
+      return rows[0] || null;
+    },
+    salienteHumanoEntre: (wa_id, desde, hasta) =>
+      q(`SELECT 1 FROM wa_mensajes WHERE wa_id = $1 AND direccion = 'saliente' AND origen IN ('telefono','panel','claude')
+         AND ts BETWEEN $2 AND $3 LIMIT 1`, [wa_id, desde, hasta]).then((r) => r.length > 0),
+    leads: ({ desde, hasta }) =>
+      q(`SELECT l.*, c.nombre, c.etiquetas, c.pendiente_asesor, c.bot_pausado
+         FROM wa_leads l LEFT JOIN wa_contactos c USING (wa_id)
+         WHERE l.ts BETWEEN $1 AND $2 ORDER BY l.ts DESC LIMIT 5000`, [desde, hasta]),
+    anunciosSinCampana: () =>
+      q(`SELECT DISTINCT source_id FROM wa_leads WHERE tipo = 'anuncio' AND source_type = 'ad'
+         AND source_id IS NOT NULL AND campaign_id IS NULL LIMIT 20`).then((r) => r.map((x) => x.source_id)),
+    completarAnuncio: (source_id, d) =>
+      q(`UPDATE wa_leads SET ad_name = $2, adset_id = $3, adset_name = $4, campaign_id = $5, campaign_name = $6
+         WHERE source_id = $1 AND campaign_id IS NULL`,
+        [source_id, d.ad_name || null, d.adset_id || null, d.adset_name || null, d.campaign_id || null, d.campaign_name || null]),
+    rastreoDesde: () =>
+      q(`SELECT valor FROM wa_ajustes WHERE clave = 'leads_desde'`).then((r) => (r[0] ? Number(r[0].valor) : null)),
     async guardarMensaje(m) {
       const rows = await q(
         `INSERT INTO wa_mensajes (id, wa_id, direccion, origen, tipo, texto, ts, estado, asesor)
@@ -210,9 +315,41 @@ function crearMemoria() {
     seguimiento_ts: 0,
   };
 
+  const leads = [];
+  const inicio = ahora();
+
   return {
     tipo: "memoria",
     async init() {},
+    async insertarLead(l) {
+      const dup = leads.some((x) => x.wa_id === l.wa_id && (l.tipo === "anuncio"
+        ? (x.source_id ?? null) === (l.source_id ?? null) && x.ts > l.ts - DIA
+        : x.ts > l.ts - SEMANA));
+      if (dup) return null;
+      const fila = { id: leads.length + 1, ...Object.fromEntries(CAMPOS_LEAD.map((k) => [k, l[k] ?? null])),
+        ad_name: null, adset_id: null, adset_name: null, campaign_id: null, campaign_name: null };
+      leads.push(fila);
+      return fila;
+    },
+    async salienteHumanoEntre(wa_id, desde, hasta) {
+      return [...mensajes.values()].some((m) => m.wa_id === wa_id && m.direccion === "saliente" &&
+        ["telefono", "panel", "claude"].includes(m.origen) && m.ts >= desde && m.ts <= hasta);
+    },
+    async leads({ desde, hasta }) {
+      return leads.filter((l) => l.ts >= desde && l.ts <= hasta).sort((a, z) => z.ts - a.ts).map((l) => {
+        const c = contactos.get(l.wa_id) || {};
+        return { ...l, nombre: c.nombre || null, etiquetas: c.etiquetas || [], pendiente_asesor: !!c.pendiente_asesor, bot_pausado: !!c.bot_pausado };
+      });
+    },
+    async anunciosSinCampana() {
+      return [...new Set(leads.filter((l) => l.tipo === "anuncio" && l.source_type === "ad" && l.source_id && !l.campaign_id).map((l) => l.source_id))].slice(0, 20);
+    },
+    async completarAnuncio(source_id, d) {
+      for (const l of leads) if (l.source_id === source_id && !l.campaign_id) Object.assign(l, {
+        ad_name: d.ad_name || null, adset_id: d.adset_id || null, adset_name: d.adset_name || null,
+        campaign_id: d.campaign_id || null, campaign_name: d.campaign_name || null });
+    },
+    async rastreoDesde() { return inicio; },
     async guardarMensaje(m) {
       if (mensajes.has(m.id)) return false;
       mensajes.set(m.id, { estado: null, ...m });
@@ -327,12 +464,29 @@ const seguro = (fn) => async (...args) => {
   try { await listo; return await fn(...args); } catch (e) { console.error("Historial:", e.message); return null; }
 };
 
-const registrar = seguro(async ({ id, wa_id, direccion, origen, tipo, texto, ts, estado, nombre, phone_id, asesor }) => {
+// ¿Este mensaje del cliente abre un lead? (ver "Leads" arriba)
+async function evaluarLead({ wa_id, ts, referral, previoEntranteTs }) {
+  if (referral) return db.insertarLead({ wa_id, ts, tipo: "anuncio", ...datosReferral(referral) });
+  if (previoEntranteTs && ts - previoEntranteTs < SEMANA) return null;
+  const interno = await db.salienteHumanoEntre(wa_id, ts - SEMANA, ts - MARGEN_SALUDO);
+  return db.insertarLead({ wa_id, ts, tipo: interno ? "interno" : "organico" });
+}
+
+const registrar = seguro(async ({ id, wa_id, direccion, origen, tipo, texto, ts, estado, nombre, phone_id, asesor, referral }) => {
   if (!id || !wa_id) return;
   ts = Number(ts) || ahora();
   asesor = asesor || null;
   const nuevo = await db.guardarMensaje({ id, wa_id, direccion, origen, tipo, texto, ts, estado, asesor });
   if (!nuevo) return;
+  if (direccion === "entrante") {
+    try {
+      const previo = await db.contacto(wa_id);
+      const lead = await evaluarLead({ wa_id, ts, referral, previoEntranteTs: Number(previo?.ultimo_entrante_ts) || 0 });
+      if (lead) eventos.emit("lead", lead);
+    } catch (e) {
+      console.error("Leads:", e.message);
+    }
+  }
   const contacto = await db.tocarContacto({ wa_id, nombre, phone_id, ts, texto, entrante: direccion === "entrante" });
   eventos.emit("mensaje", { id, wa_id, direccion, origen, tipo, texto, ts, estado: estado || null, asesor }, contacto);
 });
@@ -345,7 +499,7 @@ module.exports = {
 
   // Mensaje que escribió el cliente
   registrarEntrante: (m, { nombre, phone_id } = {}) =>
-    registrar({ id: m.id, wa_id: m.from, direccion: "entrante", origen: "cliente", tipo: m.type, texto: textoEntrante(m), ts: m.timestamp, nombre, phone_id }),
+    registrar({ id: m.id, wa_id: m.from, direccion: "entrante", origen: "cliente", tipo: m.type, texto: textoEntrante(m), ts: m.timestamp, nombre, phone_id, referral: m.referral }),
 
   // Lo que respondiste desde la app WhatsApp Business del celular (coexistencia)
   registrarEco: (m, { phone_id } = {}) =>
@@ -394,4 +548,11 @@ module.exports = {
   candidatosSeguimiento: seguro((opts) => db.candidatosSeguimiento(opts)),
   marcarSeguimiento: seguro((wa_id, ts, noAntesDe) => db.marcarSeguimiento(wa_id, ts, noAntesDe)),
   buscar: seguro((texto, limite) => db.buscar(texto, limite)),
+
+  // Estadísticas de leads
+  leads: seguro((opts) => db.leads(opts)),
+  anunciosSinCampana: seguro(() => db.anunciosSinCampana()),
+  completarAnuncio: seguro((source_id, datos) => db.completarAnuncio(source_id, datos)),
+  rastreoDesde: seguro(() => db.rastreoDesde()),
+  siteSource,
 };

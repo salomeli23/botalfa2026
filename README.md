@@ -69,6 +69,20 @@ Abre `https://TU-APP.up.railway.app/panel` e ingresa tu `ADMIN_KEY`. Desde ahí 
 - **Lanzar bot:** si el bot no se activó solo (por ejemplo, el cliente escribió algo que no reconoció), el botón **🤖 Lanzar bot** del chat le envía el menú principal y reinicia su conversación. Si estaba en modo humano, también reactiva el bot. Solo funciona dentro de las 24 h desde el último mensaje del cliente. Claude puede hacer lo mismo con la herramienta `lanzar_bot` del MCP.
 - Organizar a los clientes con **etiquetas**, como en un CRM (Cotizado, Agendado, Cliente…). En una conversación, escribe la etiqueta en *+ Agregar etiqueta* o elige una de la lista. Para quitarla, pulsa la ×. Debajo del buscador aparecen todas las etiquetas con su número de clientes: pulsa una para filtrar.
 
+### Estadísticas de leads `/panel/estadisticas`
+
+En el panel, el botón **📊 Estadísticas** muestra de dónde llegaron los leads. Se puede filtrar por **Hoy**, **Ayer**, los últimos 7 o 30 días, o elegir fechas en el calendario. Todas las fechas van en hora de Colombia.
+
+- **Tipos de lead (KPI):**
+  - **Anuncio (pago):** el cliente llegó tocando un anuncio de WhatsApp (Click to WhatsApp).
+  - **Orgánico:** escribió por su cuenta.
+  - **Interno:** el negocio le escribió primero (desde el celular, el panel o Claude) y el cliente respondió.
+  - **Sin datos de origen:** conversaciones de antes de que el bot empezara a guardar el origen.
+- **Qué cuenta como lead:** cada conversación nueva, es decir, la primera vez que el cliente escribe o cuando vuelve después de 7 días sin escribir. Si llega desde un anuncio cuenta siempre, salvo que repita el mismo anuncio en menos de 24 h.
+- **Datos de cada lead:** de los anuncios se muestran Site source (Facebook o Instagram), Campaign ID, Adset ID y Ad ID, con sus nombres, el título del anuncio y las etiquetas del cliente. Cada lead abre su conversación con un clic.
+- **Descargar CSV:** exporta los leads del rango, incluido `ctwa_clid` para cruzarlos con Meta Ads.
+- **Campaign ID y Adset ID:** el mensaje de WhatsApp solo trae el Ad ID. La campaña y el conjunto se consultan a la API de Marketing de Meta, y para eso hace falta un token con permiso **`ads_read`** en la variable **`META_ADS_TOKEN`**. Se crea en business.facebook.com → Usuarios del sistema → Generar token, marcando `ads_read` y asignando la cuenta publicitaria. Mientras no exista, esas columnas quedan vacías; cuando se agregue, se completan solas, también para los leads anteriores.
+
 ### MCP para Claude `/mcp`
 
 Claude puede listar las conversaciones, leerlas, buscar mensajes, responder a los clientes y marcarlos como atendidos.

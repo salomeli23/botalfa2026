@@ -22,7 +22,6 @@
   .filtros { display:flex; gap:8px; align-items:center; flex-wrap:wrap }
   .filtros .rango { display:flex; gap:6px; align-items:center; color:var(--muted); font-size:13px }
   .nota { font-size:13px; color:var(--muted) }
-  .aviso { font-size:13px; padding:10px 14px; border-radius:10px; background:var(--panel); border:1px solid var(--line); border-left:4px solid var(--interno) }
   .kpis { display:grid; grid-template-columns:repeat(auto-fit, minmax(160px, 1fr)); gap:12px }
   .kpi { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:14px 16px }
   .kpi .l { font-size:12px; color:var(--muted); font-weight:600; text-transform:uppercase; letter-spacing:.03em; display:flex; gap:6px; align-items:center }
@@ -72,7 +71,6 @@
     <button id="csv">⬇ Descargar CSV</button>
   </div>
   <div class="nota" id="rastreo"></div>
-  <div class="aviso" id="avisoAds" hidden></div>
 
   <div class="kpis" id="kpis"></div>
 
@@ -180,9 +178,6 @@ function pintar() {
   $("#rastreo").textContent = rd
     ? `El origen de los leads (anuncio, orgánico, interno) se registra desde el ${fmtDia(rd)}. Los anteriores aparecen como "Sin datos de origen".`
     : "";
-  const sinCampana = ads.filter((l) => l.source_type === "ad" && !l.campaign_id).length;
-  $("#avisoAds").hidden = !sinCampana;
-  $("#avisoAds").innerHTML = `⚠️ ${sinCampana} lead(s) de anuncios aún no tienen <b>Campaign ID</b> ni <b>Adset ID</b>. El mensaje de WhatsApp solo trae el Ad ID; la campaña y el conjunto se consultan a Meta y para eso el bot necesita un token con permiso <b>ads_read</b> (variable <code>META_ADS_TOKEN</code> en Railway).`;
 
   const kpi = (l, v, s, color) => `<div class="kpi"><div class="l">${color ? `<span class="dot" style="background:${color}"></span>` : ""}${l}</div><div class="v">${v}</div><div class="s">${s || "&nbsp;"}</div></div>`;
   $("#kpis").innerHTML =

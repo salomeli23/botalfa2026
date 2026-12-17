@@ -49,6 +49,16 @@
   .vacio { padding:24px 16px; color:var(--muted); text-align:center }
   .lista { max-height:560px; overflow:auto }
   [hidden] { display:none !important }
+  .form { display:grid; grid-template-columns:repeat(auto-fit, minmax(170px, 1fr)); gap:10px; padding:14px 16px; border-bottom:1px solid var(--line) }
+  .form label { display:flex; flex-direction:column; gap:3px; font-size:12px; color:var(--muted); font-weight:600 }
+  .form input, .form select { font:inherit; font-weight:400; padding:6px 8px; border:1px solid var(--line); border-radius:8px; background:var(--panel); color:var(--text); min-width:0 }
+  .form .ancho { grid-column:1 / -1 }
+  .form .acciones { grid-column:1 / -1; display:flex; gap:8px; align-items:center; flex-wrap:wrap }
+  button.prim { background:var(--accent); border-color:var(--accent); color:#fff; font-weight:600 }
+  .error { color:var(--alert); font-size:13px }
+  .enlace { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:11px; color:var(--muted); white-space:normal; word-break:break-all; max-width:320px }
+  .codigo { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-weight:700 }
+  .mini { padding:3px 9px; font-size:12px }
   @media (max-width: 600px) { .wrap { padding:12px } .grid { grid-template-columns:1fr } .kpi .v { font-size:24px } }
 </style>
 </head>
@@ -84,6 +94,25 @@
     <div class="card"><h2>Campañas <small>Campaign ID</small></h2><div class="tabla" id="porCampana"></div></div>
     <div class="card"><h2>Conjuntos de anuncios <small>Adset ID</small></h2><div class="tabla" id="porAdset"></div></div>
     <div class="card"><h2>Anuncios <small>Ad ID</small></h2><div class="tabla" id="porAd"></div></div>
+  </div>
+
+  <div class="card" id="cardCodigos">
+    <h2>🔗 Códigos de rastreo <small>TikTok y otras fuentes: el enlace de WhatsApp lleva un mensaje con el código</small></h2>
+    <form class="form" id="formCodigo" autocomplete="off">
+      <label>Código<input name="codigo" required maxlength="12" placeholder="TK1"></label>
+      <label>Fuente<input name="fuente" list="fuentes" maxlength="40" value="TikTok"></label>
+      <label>Tipo<select name="tipo"><option value="anuncio">Anuncio (pago)</option><option value="organico">Orgánico (bio, publicación)</option></select></label>
+      <label>Campaña (nombre)<input name="campaign_name" maxlength="120"></label>
+      <label>Campaign ID<input name="campaign_id" maxlength="60" inputmode="numeric"></label>
+      <label>Grupo de anuncios (nombre)<input name="adset_name" maxlength="120"></label>
+      <label>Adset ID<input name="adset_id" maxlength="60" inputmode="numeric"></label>
+      <label>Anuncio (nombre)<input name="ad_name" maxlength="120"></label>
+      <label>Ad ID<input name="ad_id" maxlength="60" inputmode="numeric"></label>
+      <label class="ancho">Mensaje que el cliente envía (el código se agrega si no lo incluyes)<input name="mensaje" maxlength="300" placeholder="Hola, quiero más información"></label>
+      <div class="acciones"><button class="prim" type="submit" id="guardarCodigo">Guardar código</button><button type="button" id="limpiarCodigo">Nuevo</button><span class="error" id="errorCodigo"></span></div>
+      <datalist id="fuentes"><option value="TikTok"><option value="Google"><option value="YouTube"><option value="Página web"><option value="Volantes"></datalist>
+    </form>
+    <div class="tabla" id="codigos"></div>
   </div>
 
   <div class="card">
@@ -131,6 +160,7 @@ async function cargar() {
   if (r.status === 401) { location.href = "/panel"; return; }
   datos = await r.json();
   pintar();
+  pintarCodigos();
   $("#actualizado").textContent = "Actualizado " + new Date().toLocaleTimeString("es-CO", { hour: "2-digit", minute: "2-digit" });
 }
 
@@ -170,7 +200,9 @@ function pintar() {
   const L = datos.leads || [];
   const ads = L.filter((l) => l.tipo === "anuncio");
   const cuenta = (t) => L.filter((l) => l.tipo === t).length;
-  const fb = ads.filter((l) => l.site_source === "Facebook").length, ig = ads.filter((l) => l.site_source === "Instagram").length;
+  const porFuente = (arr) => { const m = new Map([["Facebook", 0], ["Instagram", 0]]); for (const l of arr) { const k = l.site_source || "Meta"; m.set(k, (m.get(k) || 0) + 1); } return [...m.entries()].filter(([k, n]) => n || k === "Facebook" || k === "Instagram").map(([k, n]) => `${k} ${n}`).join(" · "); };
+  const orgCodigo = L.filter((l) => l.tipo === "organico" && l.codigo);
+  const orgFuentes = orgCodigo.length ? " · " + [...new Map(orgCodigo.map((l) => [l.site_source, orgCodigo.filter((x) => x.site_source === l.site_source).length]))].map(([k, n]) => `${k} ${n}`).join(" · ") : "";
   const asesor = L.filter(pidioAsesor).length;
 
   // Nota sobre desde cuándo se registra el origen
@@ -182,8 +214,8 @@ function pintar() {
   const kpi = (l, v, s, color) => `<div class="kpi"><div class="l">${color ? `<span class="dot" style="background:${color}"></span>` : ""}${l}</div><div class="v">${v}</div><div class="s">${s || "&nbsp;"}</div></div>`;
   $("#kpis").innerHTML =
     kpi("Leads totales", L.length, `${new Set(L.map((l) => l.wa_id)).size} clientes distintos`) +
-    kpi("Anuncios (pago)", ads.length, `${pct(ads.length, L.length)} · Facebook ${fb} · Instagram ${ig}`, TIPOS.anuncio.c) +
-    kpi("Orgánicos", cuenta("organico"), pct(cuenta("organico"), L.length) + " del total", TIPOS.organico.c) +
+    kpi("Anuncios (pago)", ads.length, `${pct(ads.length, L.length)} · ${porFuente(ads)}`, TIPOS.anuncio.c) +
+    kpi("Orgánicos", cuenta("organico"), pct(cuenta("organico"), L.length) + " del total" + orgFuentes, TIPOS.organico.c) +
     kpi("Internos", cuenta("interno"), pct(cuenta("interno"), L.length) + " · los inició el negocio", TIPOS.interno.c) +
     (cuenta("sin_datos") ? kpi("Sin datos de origen", cuenta("sin_datos"), "antes del registro de origen", TIPOS.sin_datos.c) : "") +
     kpi("Pidieron asesor", asesor, pct(asesor, L.length) + " de los leads");
@@ -202,17 +234,17 @@ function pintar() {
     }).join("") + `</tbody></table>`;
 
   const sinAds = "No hay leads de anuncios en este rango.";
-  $("#porSite").innerHTML = tablaGrupo(agrupar(L, (l) => (l.tipo === "anuncio" ? l.site_source || "Meta" : TIPOS[l.tipo]?.n)), L.length);
-  $("#porCampana").innerHTML = tablaGrupo(agrupar(ads, (l) => l.campaign_id || "Sin Campaign ID", (l) => l.campaign_name), ads.length, { id: true, vacio: sinAds });
-  $("#porAdset").innerHTML = tablaGrupo(agrupar(ads, (l) => l.adset_id || "Sin Adset ID", (l) => l.adset_name), ads.length, { id: true, vacio: sinAds });
-  $("#porAd").innerHTML = tablaGrupo(agrupar(ads, (l) => l.source_id || "Sin Ad ID", (l) => l.ad_name || l.headline), ads.length, { id: true, vacio: sinAds });
+  $("#porSite").innerHTML = tablaGrupo(agrupar(L, (l) => (l.tipo === "anuncio" ? l.site_source || "Meta" : l.codigo ? `${l.site_source} (orgánico)` : TIPOS[l.tipo]?.n)), L.length);
+  $("#porCampana").innerHTML = tablaGrupo(agrupar(ads, (l) => l.campaign_id || l.campaign_name || "Sin Campaign ID", (l) => (l.campaign_id ? l.campaign_name : null)), ads.length, { id: true, vacio: sinAds });
+  $("#porAdset").innerHTML = tablaGrupo(agrupar(ads, (l) => l.adset_id || l.adset_name || "Sin Adset ID", (l) => (l.adset_id ? l.adset_name : null)), ads.length, { id: true, vacio: sinAds });
+  $("#porAd").innerHTML = tablaGrupo(agrupar(ads, (l) => l.source_id || l.ad_name || (l.codigo ? "Código " + l.codigo : "Sin Ad ID"), (l) => (l.source_id ? l.ad_name || l.headline : null)), ads.length, { id: true, vacio: sinAds });
 
   $("#cuantos").textContent = `${L.length} en el rango`;
   $("#leads").innerHTML = !L.length ? `<div class="vacio">No hay leads en este rango.</div>` :
     `<table><thead><tr><th>Fecha</th><th>Cliente</th><th>Tipo</th><th>Site source</th><th>Campaign ID</th><th>Adset ID</th><th>Ad ID</th><th>Anuncio</th><th>Etiquetas</th></tr></thead><tbody>` +
     L.map((l) => `<tr><td>${fmtFecha(l.ts)}</td>
       <td><a href="/panel#chat=${encodeURIComponent(l.wa_id)}" title="Abrir conversación">${esc(cliente(l))}</a></td>
-      <td>${tipoChip(l.tipo)}</td><td>${esc(l.site_source || "–")}</td>
+      <td>${tipoChip(l.tipo)}</td><td>${esc(l.site_source || "–")}${l.codigo ? `<div class="sub">código <span class="codigo">${esc(l.codigo)}</span></div>` : ""}</td>
       <td class="id">${esc(l.campaign_id || "–")}${l.campaign_name ? `<div class="sub">${esc(l.campaign_name)}</div>` : ""}</td>
       <td class="id">${esc(l.adset_id || "–")}${l.adset_name ? `<div class="sub">${esc(l.adset_name)}</div>` : ""}</td>
       <td class="id">${l.source_url ? `<a href="${esc(l.source_url)}" target="_blank" rel="noopener">${esc(l.source_id || "ver")}</a>` : esc(l.source_id || "–")}</td>
@@ -223,7 +255,7 @@ function pintar() {
 function csv() {
   const cols = [["fecha", (l) => new Date(l.ts * 1000).toLocaleString("sv-SE", { timeZone: "America/Bogota" })], ["cliente", cliente], ["wa_id", (l) => l.wa_id],
     ["tipo", (l) => l.tipo], ["site_source", (l) => l.site_source], ["campaign_id", (l) => l.campaign_id], ["campaign_name", (l) => l.campaign_name],
-    ["adset_id", (l) => l.adset_id], ["adset_name", (l) => l.adset_name], ["ad_id", (l) => l.source_id], ["ad_name", (l) => l.ad_name],
+    ["adset_id", (l) => l.adset_id], ["adset_name", (l) => l.adset_name], ["ad_id", (l) => l.source_id], ["ad_name", (l) => l.ad_name], ["codigo", (l) => l.codigo],
     ["headline", (l) => l.headline], ["source_url", (l) => l.source_url], ["ctwa_clid", (l) => l.ctwa_clid], ["etiquetas", (l) => (l.etiquetas || []).join(" | ")]];
   const celda = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
   const txt = [cols.map((c) => c[0]).join(","), ...(datos.leads || []).map((l) => cols.map(([, f]) => celda(f(l))).join(","))].join("\n");
@@ -247,8 +279,71 @@ for (const id of ["desde", "hasta"]) $("#" + id).addEventListener("change", () =
 });
 $("#csv").addEventListener("click", csv);
 
+/* ---------- Códigos de rastreo ---------- */
+let codigos = [], numero = null, codigosCargados = false, sugerido = "";
+const api = (url, opts = {}) => fetch(url, { ...opts, headers: { "x-admin-key": KEY, "content-type": "application/json", ...(opts.headers || {}) } });
+const enlaceDe = (c) => numero ? `https://wa.me/${numero}?text=${encodeURIComponent(c.mensaje)}` : "";
+async function cargarCodigos() {
+  const r = await api("/panel/api/codigos");
+  if (!r.ok) return;
+  ({ codigos, numero } = await r.json());
+  codigosCargados = true;
+  pintarCodigos();
+}
+function siguienteCodigo() {
+  let n = 1; const usados = new Set(codigos.map((c) => c.codigo));
+  while (usados.has("TK" + n)) n++;
+  return "TK" + n;
+}
+function pintarCodigos() {
+  const L = datos.leads || [];
+  // Sugiere el siguiente código libre (sin pisar lo que el usuario escribió)
+  const campo = $("#formCodigo").codigo;
+  if (codigosCargados && (!campo.value || campo.value === sugerido)) campo.value = sugerido = siguienteCodigo();
+  $("#codigos").innerHTML = !codigos.length ? `<div class="vacio">Aún no hay códigos. Crea uno arriba y usa su enlace en TikTok.</div>` :
+    `<table><thead><tr><th>Código</th><th>Fuente</th><th>Campaña / grupo / anuncio</th><th class="n">Leads en el rango</th><th>Enlace para TikTok</th><th></th></tr></thead><tbody>` +
+    codigos.map((c) => {
+      const n = L.filter((l) => l.codigo === c.codigo).length, link = enlaceDe(c);
+      const det = [[c.campaign_name, c.campaign_id], [c.adset_name, c.adset_id], [c.ad_name, c.ad_id]]
+        .filter(([a, b]) => a || b).map(([a, b]) => esc([a, b && `(${b})`].filter(Boolean).join(" "))).join("<br>") || "–";
+      return `<tr><td class="codigo">${esc(c.codigo)}</td><td>${esc(c.fuente)}<div class="sub">${c.tipo === "organico" ? "Orgánico" : "Anuncio"}</div></td>
+        <td class="sub">${det}</td><td class="n">${n}</td>
+        <td>${link ? `<button class="mini" data-copiar="${esc(c.codigo)}">📋 Copiar enlace</button><div class="enlace">${esc(link)}</div>` : `<span class="sub">No se pudo leer el número de WhatsApp</span>`}</td>
+        <td><button class="mini" data-editar="${esc(c.codigo)}">Editar</button> <button class="mini" data-borrar="${esc(c.codigo)}">Borrar</button></td></tr>`;
+    }).join("") + `</tbody></table>`;
+}
+$("#codigos").addEventListener("click", async (e) => {
+  const b = e.target.closest("button"); if (!b) return;
+  const c = codigos.find((x) => x.codigo === (b.dataset.copiar || b.dataset.editar || b.dataset.borrar));
+  if (!c) return;
+  if (b.dataset.copiar) {
+    try { await navigator.clipboard.writeText(enlaceDe(c)); b.textContent = "✓ Copiado"; } catch { b.textContent = "Copia el enlace de abajo"; }
+    setTimeout(() => (b.textContent = "📋 Copiar enlace"), 2000);
+  } else if (b.dataset.editar) {
+    const f = $("#formCodigo");
+    for (const el of f.elements) if (el.name) el.value = c[el.name] ?? "";
+    f.scrollIntoView({ behavior: "smooth", block: "center" });
+  } else if (b.dataset.borrar) {
+    if (!confirm(`¿Borrar el código ${c.codigo}? Los leads que ya llegaron con él se conservan, pero los nuevos mensajes con ese código ya no se atribuirán.`)) return;
+    await api("/panel/api/codigos/" + encodeURIComponent(c.codigo), { method: "DELETE" });
+    cargarCodigos();
+  }
+});
+$("#formCodigo").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const f = e.target, cuerpo = Object.fromEntries([...f.elements].filter((el) => el.name).map((el) => [el.name, el.value]));
+  $("#errorCodigo").textContent = "";
+  const r = await api("/panel/api/codigos", { method: "POST", body: JSON.stringify(cuerpo) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) { $("#errorCodigo").textContent = j.error || "No se pudo guardar."; return; }
+  f.reset(); f.codigo.value = "";
+  await cargarCodigos();
+});
+$("#limpiarCodigo").addEventListener("click", () => { const f = $("#formCodigo"); f.reset(); f.codigo.value = sugerido = siguienteCodigo(); $("#errorCodigo").textContent = ""; });
+
 desde = hasta = hoyStr();
 cargar();
+cargarCodigos();
 setInterval(() => { if (!document.hidden) cargar(); }, 60000);
 </script>
 </body>

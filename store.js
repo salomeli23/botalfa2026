@@ -95,7 +95,30 @@ function datosReferral(r) {
   };
 }
 
-const CAMPOS_LEAD = ["wa_id", "ts", "tipo", "site_source", "source_type", "source_id", "source_url", "headline", "ctwa_clid"];
+const CAMPOS_LEAD = ["wa_id", "ts", "tipo", "site_source", "source_type", "source_id", "source_url", "headline", "ctwa_clid",
+  "codigo", "ad_name", "adset_id", "adset_name", "campaign_id", "campaign_name"];
+
+// Códigos de rastreo (TikTok u otras fuentes sin datos de anuncio): el enlace de WhatsApp lleva un mensaje
+// ya escrito con un código, p. ej. "Hola, quiero más información (TK1)". Si el cliente lo envía, el lead
+// queda atribuido a la fuente, campaña, grupo y anuncio que se registraron para ese código.
+const CAMPOS_CODIGO = ["codigo", "fuente", "tipo", "mensaje", "campaign_id", "campaign_name", "adset_id", "adset_name", "ad_id", "ad_name"];
+// 3 a 12 letras/números, con al menos una letra y un número (así no choca con palabras normales)
+const normalizarCodigo = (c) => {
+  const x = String(c || "").trim().toUpperCase();
+  return /^[A-Z0-9]{3,12}$/.test(x) && /[A-Z]/.test(x) && /\d/.test(x) ? x : null;
+};
+function limpiarCodigo(c) {
+  const codigo = normalizarCodigo(c.codigo);
+  if (!codigo) throw new Error("El código debe tener de 3 a 12 letras y números, con al menos un número (ej. TK1).");
+  const t = (v, n = 120) => (v == null || String(v).trim() === "" ? null : String(v).replace(/[\u0000-\u001f]/g, " ").trim().slice(0, n));
+  let mensaje = t(c.mensaje, 300) || "Hola, quiero más información";
+  if (!new RegExp(`(^|[^A-Za-z0-9])${codigo}([^A-Za-z0-9]|$)`, "i").test(mensaje)) mensaje = `${mensaje} (${codigo})`;
+  return {
+    codigo, fuente: t(c.fuente, 40) || "TikTok", tipo: c.tipo === "organico" ? "organico" : "anuncio", mensaje,
+    campaign_id: t(c.campaign_id, 60), campaign_name: t(c.campaign_name), adset_id: t(c.adset_id, 60),
+    adset_name: t(c.adset_name), ad_id: t(c.ad_id, 60), ad_name: t(c.ad_name),
+  };
+}
 
 /* ------------------------------------------------------------------ */
 /*  Backend: Postgres                                                  */
@@ -150,7 +173,13 @@ function crearPostgres(url) {
         );
         CREATE INDEX IF NOT EXISTS wa_leads_ts ON wa_leads (ts);
         CREATE INDEX IF NOT EXISTS wa_leads_contacto ON wa_leads (wa_id, ts);
-        CREATE TABLE IF NOT EXISTS wa_ajustes (clave TEXT PRIMARY KEY, valor TEXT);`);
+        CREATE TABLE IF NOT EXISTS wa_ajustes (clave TEXT PRIMARY KEY, valor TEXT);
+        ALTER TABLE wa_leads ADD COLUMN IF NOT EXISTS codigo TEXT;
+        CREATE TABLE IF NOT EXISTS wa_codigos (
+          codigo TEXT PRIMARY KEY, fuente TEXT NOT NULL, tipo TEXT NOT NULL, mensaje TEXT NOT NULL,
+          campaign_id TEXT, campaign_name TEXT, adset_id TEXT, adset_name TEXT, ad_id TEXT, ad_name TEXT,
+          creado BIGINT NOT NULL
+        );`);
       // Una sola vez: reconstruye los leads anteriores desde el historial. De esos no se sabe
       // si vinieron de un anuncio (quedan "sin_datos"), salvo los que inició el negocio ("interno").
       const cli = await pool.connect();
@@ -206,6 +235,15 @@ function crearPostgres(url) {
         [source_id, d.ad_name || null, d.adset_id || null, d.adset_name || null, d.campaign_id || null, d.campaign_name || null]),
     rastreoDesde: () =>
       q(`SELECT valor FROM wa_ajustes WHERE clave = 'leads_desde'`).then((r) => (r[0] ? Number(r[0].valor) : null)),
+    listarCodigos: () => q(`SELECT * FROM wa_codigos ORDER BY creado DESC`),
+    async guardarCodigo(c) {
+      const rows = await q(
+        `INSERT INTO wa_codigos (${CAMPOS_CODIGO.join(", ")}, creado) VALUES (${CAMPOS_CODIGO.map((_, i) => "$" + (i + 1)).join(", ")}, $${CAMPOS_CODIGO.length + 1})
+         ON CONFLICT (codigo) DO UPDATE SET ${CAMPOS_CODIGO.slice(1).map((k) => `${k} = EXCLUDED.${k}`).join(", ")} RETURNING *`,
+        [...CAMPOS_CODIGO.map((k) => c[k]), ahora()]);
+      return rows[0];
+    },
+    borrarCodigo: (codigo) => q(`DELETE FROM wa_codigos WHERE codigo = $1 RETURNING codigo`, [codigo]).then((r) => r.length > 0),
     async guardarMensaje(m) {
       const rows = await q(
         `INSERT INTO wa_mensajes (id, wa_id, direccion, origen, tipo, texto, ts, estado, asesor)
@@ -316,6 +354,7 @@ function crearMemoria() {
   };
 
   const leads = [];
+  const codigos = new Map();
   const inicio = ahora();
 
   return {
@@ -326,8 +365,7 @@ function crearMemoria() {
         ? (x.source_id ?? null) === (l.source_id ?? null) && x.ts > l.ts - DIA
         : x.ts > l.ts - SEMANA));
       if (dup) return null;
-      const fila = { id: leads.length + 1, ...Object.fromEntries(CAMPOS_LEAD.map((k) => [k, l[k] ?? null])),
-        ad_name: null, adset_id: null, adset_name: null, campaign_id: null, campaign_name: null };
+      const fila = { id: leads.length + 1, ...Object.fromEntries(CAMPOS_LEAD.map((k) => [k, l[k] ?? null])) };
       leads.push(fila);
       return fila;
     },
@@ -350,6 +388,13 @@ function crearMemoria() {
         campaign_id: d.campaign_id || null, campaign_name: d.campaign_name || null });
     },
     async rastreoDesde() { return inicio; },
+    async listarCodigos() { return [...codigos.values()].sort((a, z) => z.creado - a.creado); },
+    async guardarCodigo(c) {
+      const fila = { ...Object.fromEntries(CAMPOS_CODIGO.map((k) => [k, c[k] ?? null])), creado: codigos.get(c.codigo)?.creado || ahora() };
+      codigos.set(c.codigo, fila);
+      return fila;
+    },
+    async borrarCodigo(codigo) { return codigos.delete(codigo); },
     async guardarMensaje(m) {
       if (mensajes.has(m.id)) return false;
       mensajes.set(m.id, { estado: null, ...m });
@@ -464,9 +509,34 @@ const seguro = (fn) => async (...args) => {
   try { await listo; return await fn(...args); } catch (e) { console.error("Historial:", e.message); return null; }
 };
 
+// Códigos de rastreo en memoria (se recargan al cambiar o cada minuto)
+let cacheCodigos = null, cacheCodigosTs = 0;
+async function codigosVigentes() {
+  if (!cacheCodigos || Date.now() - cacheCodigosTs > 60000) {
+    cacheCodigos = new Map(((await db.listarCodigos()) || []).map((c) => [c.codigo, c]));
+    cacheCodigosTs = Date.now();
+  }
+  return cacheCodigos;
+}
+// Busca en el texto del cliente un código de rastreo registrado
+async function codigoEnTexto(texto) {
+  if (!texto) return null;
+  const mapa = await codigosVigentes();
+  if (!mapa.size) return null;
+  for (const palabra of String(texto).toUpperCase().match(/[A-Z0-9]{3,12}/g) || []) if (mapa.has(palabra)) return mapa.get(palabra);
+  return null;
+}
+const datosCodigo = (c) => ({
+  site_source: c.fuente, source_type: "codigo", source_id: c.ad_id || null, codigo: c.codigo,
+  ad_name: c.ad_name, adset_id: c.adset_id, adset_name: c.adset_name, campaign_id: c.campaign_id, campaign_name: c.campaign_name,
+});
+
 // ¿Este mensaje del cliente abre un lead? (ver "Leads" arriba)
-async function evaluarLead({ wa_id, ts, referral, previoEntranteTs }) {
+async function evaluarLead({ wa_id, ts, referral, previoEntranteTs, texto }) {
   if (referral) return db.insertarLead({ wa_id, ts, tipo: "anuncio", ...datosReferral(referral) });
+  // Código de rastreo (TikTok, etc.): cuenta aunque el cliente ya hubiera escrito antes
+  const cod = await codigoEnTexto(texto);
+  if (cod) return db.insertarLead({ wa_id, ts, tipo: cod.tipo, ...datosCodigo(cod) });
   if (previoEntranteTs && ts - previoEntranteTs < SEMANA) return null;
   const interno = await db.salienteHumanoEntre(wa_id, ts - SEMANA, ts - MARGEN_SALUDO);
   return db.insertarLead({ wa_id, ts, tipo: interno ? "interno" : "organico" });
@@ -481,7 +551,7 @@ const registrar = seguro(async ({ id, wa_id, direccion, origen, tipo, texto, ts,
   if (direccion === "entrante") {
     try {
       const previo = await db.contacto(wa_id);
-      const lead = await evaluarLead({ wa_id, ts, referral, previoEntranteTs: Number(previo?.ultimo_entrante_ts) || 0 });
+      const lead = await evaluarLead({ wa_id, ts, referral, texto, previoEntranteTs: Number(previo?.ultimo_entrante_ts) || 0 });
       if (lead) eventos.emit("lead", lead);
     } catch (e) {
       console.error("Leads:", e.message);
@@ -555,4 +625,21 @@ module.exports = {
   completarAnuncio: seguro((source_id, datos) => db.completarAnuncio(source_id, datos)),
   rastreoDesde: seguro(() => db.rastreoDesde()),
   siteSource,
+
+  // Códigos de rastreo (TikTok y otras fuentes)
+  listarCodigos: seguro(() => db.listarCodigos()),
+  // Lanza error si el código no es válido (el panel muestra el mensaje)
+  guardarCodigo: async (c) => {
+    const limpio = limpiarCodigo(c);
+    await listo;
+    const fila = await db.guardarCodigo(limpio);
+    cacheCodigos = null;
+    return fila;
+  },
+  borrarCodigo: seguro(async (codigo) => {
+    const ok = await db.borrarCodigo(normalizarCodigo(codigo));
+    cacheCodigos = null;
+    return ok;
+  }),
+  normalizarCodigo,
 };

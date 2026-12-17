@@ -82,6 +82,11 @@ En el panel, el botón **📊 Estadísticas** muestra de dónde llegaron los lea
 - **Datos de cada lead:** de los anuncios se muestran Site source (Facebook o Instagram), Campaign ID, Adset ID y Ad ID, con sus nombres, el título del anuncio y las etiquetas del cliente. Cada lead abre su conversación con un clic.
 - **Descargar CSV:** exporta los leads del rango, incluido `ctwa_clid` para cruzarlos con Meta Ads.
 - **Campaign ID y Adset ID:** el mensaje de WhatsApp solo trae el Ad ID. La campaña y el conjunto se consultan a la API de Marketing de Meta, y para eso hace falta un token con permiso **`ads_read`** en la variable **`META_ADS_TOKEN`**. Se crea en business.facebook.com → Usuarios del sistema → Generar token, marcando `ads_read` y asignando la cuenta publicitaria. Mientras no exista, esas columnas quedan vacías; cuando se agregue, se completan solas, también para los leads anteriores.
+- **Códigos de rastreo (TikTok y otras fuentes):** TikTok no le dice a WhatsApp de qué anuncio viene el cliente, así que se usa un código.
+  - En **🔗 Códigos de rastreo** se crea un código (ej. `TK1`) con su fuente, tipo (anuncio u orgánico), campaña, grupo de anuncios y anuncio. El panel da un enlace `wa.me` con un mensaje ya escrito que incluye el código; ese enlace va en el anuncio o en la bio de TikTok.
+  - Cuando un cliente envía un mensaje con el código (sin importar mayúsculas), el lead queda como esa fuente, con su campaña, grupo y anuncio. Cuenta aunque el cliente ya hubiera escrito antes, salvo que repita el mismo código en menos de 24 h.
+  - Los códigos llevan de 3 a 12 letras y números, con al menos un número, para no confundirse con palabras normales. Si se borra un código, los leads que ya llegaron con él se conservan.
+  - El número del enlace se lee de Meta; si hace falta otro, se puede poner en la variable `NUMERO_WHATSAPP`.
 
 ### MCP para Claude `/mcp`
 

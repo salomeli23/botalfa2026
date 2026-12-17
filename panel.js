@@ -2,7 +2,7 @@
 const path = require("path");
 const express = require("express");
 
-module.exports = function montarPanel(app, { historial, enviarManual, enviarImagen, lanzarBot, adminOk, negocio, resolverAnuncios }) {
+module.exports = function montarPanel(app, { historial, enviarManual, enviarImagen, lanzarBot, adminOk, negocio, resolverAnuncios, numeroWhatsApp }) {
   const auth = (req, res, next) => (adminOk(req) ? next() : res.status(401).json({ error: "Clave incorrecta" }));
   const lim = (v, def, max = 300) => Math.min(Math.max(Number(v) || def, 1), max);
 
@@ -45,6 +45,22 @@ module.exports = function montarPanel(app, { historial, enviarManual, enviarImag
     if (resolverAnuncios) await Promise.race([resolverAnuncios().catch(() => {}), new Promise((r) => setTimeout(r, 8000))]);
     const [leads, rastreo_desde] = await Promise.all([historial.leads({ desde, hasta }), historial.rastreoDesde()]);
     res.json({ rastreo_desde, leads: leads || [] });
+  });
+
+  // Códigos de rastreo (TikTok y otras fuentes): el enlace wa.me lleva un mensaje con el código
+  app.get("/panel/api/codigos", auth, async (_req, res) => {
+    const [codigos, numero] = await Promise.all([historial.listarCodigos(), numeroWhatsApp ? numeroWhatsApp() : null]);
+    res.json({ numero: numero || null, codigos: codigos || [] });
+  });
+  app.post("/panel/api/codigos", auth, async (req, res) => {
+    try {
+      res.json(await historial.guardarCodigo(req.body || {}));
+    } catch (e) {
+      res.status(400).json({ error: e.message });
+    }
+  });
+  app.delete("/panel/api/codigos/:codigo", auth, async (req, res) => {
+    res.json({ ok: !!(await historial.borrarCodigo(req.params.codigo)) });
   });
 
   app.get("/panel/api/contactos", auth, async (req, res) => {

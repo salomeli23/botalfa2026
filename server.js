@@ -1863,7 +1863,23 @@ historial.eventos.on("lead", (l) => {
   if (l.tipo === "anuncio" && l.source_type === "ad") resolverAnuncio(l.source_id);
 });
 
-require("./panel")(app, { historial, enviarManual, enviarImagen, lanzarBot, adminOk, negocio: NEGOCIO, resolverAnuncios });
+// Número de WhatsApp del negocio (para armar los enlaces wa.me de los códigos de rastreo)
+let numeroCache = null;
+async function numeroWhatsApp() {
+  if (numeroCache) return numeroCache;
+  if (process.env.NUMERO_WHATSAPP) return (numeroCache = process.env.NUMERO_WHATSAPP.replace(/\D/g, ""));
+  try {
+    const r = await fetch(`https://graph.facebook.com/${GRAPH_VERSION}/${PHONE_NUMBER_ID}?fields=display_phone_number`,
+      { headers: { Authorization: `Bearer ${WHATSAPP_TOKEN}` }, signal: AbortSignal.timeout(8000) });
+    const j = await r.json();
+    if (j.display_phone_number) numeroCache = String(j.display_phone_number).replace(/\D/g, "");
+  } catch (e) {
+    console.warn("No se pudo leer el número de WhatsApp:", e.message);
+  }
+  return numeroCache;
+}
+
+require("./panel")(app, { historial, enviarManual, enviarImagen, lanzarBot, adminOk, negocio: NEGOCIO, resolverAnuncios, numeroWhatsApp });
 require("./mcp")(app, { historial, enviarManual, lanzarBot, negocio: NEGOCIO });
 
 app.get("/", (_req, res) => res.send("Bot de WhatsApp funcionando ✅"));
